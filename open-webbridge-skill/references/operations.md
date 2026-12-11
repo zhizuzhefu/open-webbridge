@@ -20,7 +20,12 @@ pidfile, logs, and saved files live under `.open-webbridge` in your home directo
 
 ## Routing table (what to do based on status)
 
-Run: `open-webbridge status`
+> **Remote mode (`OWB_DAEMON` is set):** `open-webbridge status` currently
+> inspects the **local** daemon only. Do not run `open-webbridge start` locally;
+> probe the remote daemon with `open-webbridge call list_tabs` instead (see
+> **Remote automation** below).
+
+For a local daemon, run: `open-webbridge status`
 
 | Observed | Action |
 |---|---|
@@ -78,15 +83,34 @@ open-webbridge bind local           # revert to local-only when done
 The extension on machine A still connects to `ws://127.0.0.1:9234/ws?token=…`
 (unchanged — `open-webbridge url` always prints a loopback URL).
 
-From machine B (driving it), point `call` at machine A:
+From machine B (driving it), `open-webbridge call` natively talks to machine A
+over HTTP — **no SSH command wrapper is needed** on a trusted LAN:
 
 ```bash
-open-webbridge call snapshot --session work \
-  --daemon http://<machine-A-ip>:9234 --token <token-from-A>
-# or set env once:
-export OWB_DAEMON=http://<machine-A-ip>:9234 OWB_TOKEN=<token>
+# Recommended: set env vars once (or inject via your secret/env manager so the token stays out of prompts)
+export OWB_DAEMON="http://<remote-host>:9234"
+export OWB_TOKEN="<token>"
+
+# Health check (note: `open-webbridge status` currently checks the local daemon only)
+open-webbridge call list_tabs
+
+# Run normal commands unchanged:
 open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
+
+# Or override per call with flags (flags take precedence over env vars):
+open-webbridge call snapshot --session work \
+  --daemon http://<remote-host>:9234 --token <token>
 ```
+
+Notes for remote calls:
+
+- **Precedence:** `--daemon` > `OWB_DAEMON` > local default; `--token` >
+  `OWB_TOKEN` (applied when `--daemon` or `OWB_DAEMON` is set) > local config.
+- **Health check:** use `open-webbridge call list_tabs` (`{"ok":true,...}` confirms
+  both the remote daemon and its browser extension are reachable).
+- **Files:** `screenshot`, `save_as_pdf`, and `annotations {"op":"screenshot"}`
+  save files to `~/.open-webbridge/files/` on **machine A** (the browser host),
+  and `upload` expects file paths on machine A.
 
 **Security for remote `/command`:**
 

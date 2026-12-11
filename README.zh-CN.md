@@ -193,7 +193,7 @@ open-webbridge <command> [options]
 | `start [--host H] [--port N]` | 启动后台服务。`--host` 与 `--port` 会写入配置。 |
 | `stop` | 停止服务。 |
 | `restart` | 重启服务。 |
-| `status` | 以 JSON 打印服务与连接状态。 |
+| `status` | 以 JSON 打印本地服务与连接状态。（当前仅查询本机服务；若通过 `OWB_DAEMON` 连接远程服务，请用 `open-webbridge call list_tabs` 探活。） |
 | `url` | 打印供扩展使用的连接链接(含令牌)。 |
 | `token` | 打印访问令牌。 |
 | `logs [-n N] [-f]` | 显示最近 `N` 行日志;`-f` 实时跟随。 |
@@ -418,26 +418,44 @@ open-webbridge call navigate --session filing   --args '{"url":"https://admin.ex
 
 ## 10. 远程操作
 
-浏览器与服务始终运行在同一台机器上。若要从别处操作该机器的浏览器,只需暴露指令端点:
+Open WebBridge **原生支持跨主机直连**——在可信局域网内无需任何 SSH 套壳。浏览器与服务始终运行在同一台机器上，若要从另一台机器操控该浏览器，只需在运行 Chrome 的机器上暴露 `/command` 端点：
 
 ```bash
 # 在运行 Chrome 的机器上:
-open-webbridge bind remote      # 将指令端点绑定到所有网络接口
+open-webbridge bind remote      # 将 /command 绑定到 0.0.0.0（自动重启服务）
 open-webbridge token            # 记下访问令牌
-open-webbridge bind local       # 用完后恢复为仅本地
+open-webbridge bind local       # 用完后恢复为仅本机 127.0.0.1
 ```
 
-从另一台机器,将 `call` 指向远程服务:
+在调用端机器上，通过 `OWB_DAEMON` 和 `OWB_TOKEN` 环境变量一次性配置（在 AI 智能体或 CI 场景中，推荐通过环境变量 / 密钥管理工具注入，避免令牌以明文进入提示词），之后直接像本地一样执行 `open-webbridge call` 命令即可：
+
+```bash
+export OWB_DAEMON="http://<远程主机>:9234"
+export OWB_TOKEN="<令牌>"
+
+# 健康探活（返回 {"ok":true,...} 即表示远程服务与扩展均已就绪）
+open-webbridge call list_tabs
+
+# 像本地一样直接执行浏览器动作：
+open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
+open-webbridge call snapshot --session work
+```
+
+也可以在单次调用时通过参数覆盖（命令行参数优先级高于环境变量）：
 
 ```bash
 open-webbridge call snapshot --session work \
   --daemon http://<远程主机>:9234 --token <令牌>
 ```
 
-服务与浏览器之间的控制通道始终仅限本机,因此远程一方永远无法冒充浏览器接入。
-远程指令流量以令牌鉴权但**未加密**;请仅在可信网络中使用,或通过 SSH 隧道转发。
-详见
-[`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)。
+**远程模式注意事项：**
+
+- **优先级：** `--daemon` > `OWB_DAEMON` > 本地默认地址；`--token` > `OWB_TOKEN`（仅在指定 `--daemon` 或 `OWB_DAEMON` 时生效）> 本地配置令牌。
+- **健康探活：** `open-webbridge status` 当前仅检查**本机**守护进程；配置 `OWB_DAEMON` 后，请使用 `open-webbridge call list_tabs` 检查远程连通性与扩展状态。
+- **文件路径：** `screenshot`、`save_as_pdf` 及标注截图写入的是**运行浏览器的远程主机**上的 `~/.open-webbridge/files/`（`upload` 也读取远程主机上的路径）。
+- **安全性：** 服务与浏览器之间的 `/ws` 控制通道始终仅限本机回环地址，远程调用方无法冒充浏览器接入。远程 `/command` 流量以令牌鉴权但**未加密**——请仅在可信局域网内直连；在不可信网络中请保持 `bind local` 并通过 SSH 隧道转发（`ssh -L 9234:127.0.0.1:9234 <用户>@<远程主机>`，然后 `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<令牌> open-webbridge call …`）。
+
+详见 [`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)。
 
 ## 11. 配置与文件位置
 

@@ -223,7 +223,7 @@ open-webbridge <command> [options]
 | `start [--host H] [--port N]` | Start the background service. `--host` and `--port` are saved to the configuration. |
 | `stop` | Stop the service. |
 | `restart` | Restart the service. |
-| `status` | Print service and connection status as JSON. |
+| `status` | Print local service and connection status as JSON. (Currently queries the local daemon only; for a remote daemon set via `OWB_DAEMON`, probe with `open-webbridge call list_tabs`.) |
 | `url` | Print the connection link (with token) for the extension. |
 | `token` | Print the access token. |
 | `logs [-n N] [-f]` | Show the last `N` log lines; `-f` follows the log live. |
@@ -462,28 +462,60 @@ open-webbridge call navigate --session filing   --args '{"url":"https://admin.ex
 
 ## 10. Remote operation
 
-The browser and the service always run on the same machine. To operate that
-machine's browser from elsewhere, expose only the instruction endpoint:
+Open WebBridge **natively supports cross-host direct connection** — no SSH
+command wrapper is required on a trusted network. The browser and the service
+always run on the same machine; to drive that browser from another machine,
+expose the `/command` endpoint on the browser host:
 
 ```bash
 # On the machine running Chrome:
-open-webbridge bind remote      # bind the command endpoint to all interfaces
+open-webbridge bind remote      # bind /command to 0.0.0.0 (restarts daemon)
 open-webbridge token            # note the access token
-open-webbridge bind local       # revert to local-only when finished
+open-webbridge bind local       # revert to 127.0.0.1 when finished
 ```
 
-From another machine, direct `call` at the remote service:
+From another machine, set `OWB_DAEMON` and `OWB_TOKEN` once (for AI agents or
+CI, injecting them through an environment / secret manager keeps the token out
+of prompts), then run standard `open-webbridge call` commands unchanged:
+
+```bash
+export OWB_DAEMON="http://<remote-host>:9234"
+export OWB_TOKEN="<token>"
+
+# Health check (returns {"ok":true,...} when the remote daemon and extension are ready)
+open-webbridge call list_tabs
+
+# Run browser actions just like local mode:
+open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
+open-webbridge call snapshot --session work
+```
+
+You can also pass per-call flags (which take precedence over environment
+variables):
 
 ```bash
 open-webbridge call snapshot --session work \
   --daemon http://<remote-host>:9234 --token <token>
 ```
 
-The control channel between the service and the browser remains restricted to
-the local machine at all times, so a remote party can never attach as the
-browser. Remote instruction traffic is authenticated by token but not encrypted;
-use it only on a trusted network, or tunnel it over SSH. See
-[`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)
+**Good to know for remote mode:**
+
+- **Precedence:** `--daemon` > `OWB_DAEMON` > local default; `--token` >
+  `OWB_TOKEN` (applied when `--daemon` or `OWB_DAEMON` is set) > local config.
+- **Health check:** `open-webbridge status` currently checks the **local**
+  daemon only. When `OWB_DAEMON` is configured, use
+  `open-webbridge call list_tabs` to verify connectivity.
+- **File paths:** `screenshot`, `save_as_pdf`, and element screenshots write to
+  `~/.open-webbridge/files/` on the **browser host** (and `upload` reads paths
+  on that host).
+- **Security:** the `/ws` control channel between the service and the browser
+  always stays loopback-only, so a remote party can never attach as the browser.
+  Remote `/command` traffic is authenticated by token but **unencrypted** — use
+  it only on a trusted LAN, or keep `bind local` and forward the port over an
+  SSH tunnel (`ssh -L 9234:127.0.0.1:9234 <user>@<remote-host>`, then
+  `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<token> open-webbridge call …`).
+
+See [`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)
 for details.
 
 ## 11. Configuration and file locations

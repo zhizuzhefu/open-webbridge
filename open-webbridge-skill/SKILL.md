@@ -1,14 +1,14 @@
 ---
 name: open-webbridge
 description: |
-  Open WebBridge lets AI drive the user's real browser — navigate, click, type, read, screenshot, snapshot, run JS, capture network, read cookies (including HttpOnly), and save PDFs using the user's actual login sessions, via a local daemon. Telemetry-free, open source. Use whenever the user wants to interact with websites, automate browser tasks, scrape web content, log into and operate a site, or anything needing a real browser. Also use when the user mentions "browser", "webpage", "open URL", "screenshot", or asks to read/interact with any website.
+  Open WebBridge lets AI drive the user's real browser — navigate, click, type, read, screenshot, snapshot, run JS, capture network, read cookies (including HttpOnly), and save PDFs using the user's actual login sessions, via a local or remote daemon (natively supports cross-host OWB_DAEMON / OWB_TOKEN). Telemetry-free, open source. Use whenever the user wants to interact with websites, automate browser tasks, scrape web content, log into and operate a site, or anything needing a real browser. Also use when the user mentions "browser", "webpage", "open URL", "screenshot", or asks to read/interact with any website.
 ---
 
 # Open WebBridge
 
-Drive the user's real browser (with their logins) through a local, telemetry-free
-daemon. You call tools with the `open-webbridge` CLI — it handles the auth token,
-the HTTP transport, and writing screenshots/PDFs to disk for you.
+Drive the user's real browser (with their logins) through a local or remote,
+telemetry-free daemon. You call tools with the `open-webbridge` CLI — it handles
+the auth token, the HTTP transport, and writing screenshots/PDFs to disk for you.
 
 Use `open-webbridge` from PATH or call it by its full path. On macOS and Linux,
 the binary is `~/.open-webbridge/bin/open-webbridge`. On Windows, use
@@ -16,15 +16,28 @@ the binary is `~/.open-webbridge/bin/open-webbridge`. On Windows, use
 
 ## Health check (always do this first)
 
-```bash
-open-webbridge status
-```
+- **Remote mode (`OWB_DAEMON` is set in env):** probe the remote daemon and
+  extension directly with:
 
-Then act on the result:
+  ```bash
+  open-webbridge call list_tabs
+  ```
 
-- **`"running":true` and `"extension_connected":true`** — healthy. Proceed.
-- **Anything else** — read `references/operations.md` for the install / start /
-  connect routing table. Don't guess fixes.
+  `{"ok":true,...}` (exit 0) means the remote daemon and browser extension are
+  ready. **Do not** run `open-webbridge status` or `open-webbridge start` locally
+  in remote mode — `status` currently inspects the local daemon only.
+
+- **Local mode (`OWB_DAEMON` is unset):**
+
+  ```bash
+  open-webbridge status
+  ```
+
+  Then act on the result:
+
+  - **`"running":true` and `"extension_connected":true`** — healthy. Proceed.
+  - **Anything else** — read `references/operations.md` for the install / start /
+    connect routing table. Don't guess fixes.
 
 ## Calling tools
 
@@ -39,6 +52,8 @@ open-webbridge call <action> --session <name> --args '<json>'
   tasks stay isolated. Defaults to `default`.
 - `--args '<json>'` — the tool arguments as a compact JSON object. You may also
   pass the JSON positionally: `open-webbridge call navigate '{"url":"..."}'`.
+- `--daemon <url>` / `--token <token>` — optional overrides to target a remote
+  daemon (also settable via `OWB_DAEMON` and `OWB_TOKEN`).
 
 The command prints a JSON line `{"ok":true,"data":{...}}` (or `{"ok":false,
 "error":"..."}`) and exits non-zero on failure.
@@ -49,6 +64,39 @@ Example — open a page and read it:
 open-webbridge call navigate --session research --args '{"url":"https://example.com","newTab":true}'
 open-webbridge call snapshot --session research
 ```
+
+## Remote host (cross-host direct mode)
+
+`open-webbridge` natively supports driving Chrome on another machine directly
+over HTTP — **no SSH command wrapper is needed** on a trusted network.
+
+```bash
+# Configure once via environment variables (recommended: inject via your secret/env manager)
+export OWB_DAEMON="http://<remote-host>:9234"
+export OWB_TOKEN="<token>"
+
+# Then run standard commands unchanged:
+open-webbridge call list_tabs
+open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
+```
+
+Or pass per-call flags (which take precedence over env vars):
+
+```bash
+open-webbridge call list_tabs --daemon http://<remote-host>:9234 --token <token>
+```
+
+Notes for remote mode:
+
+- **Precedence:** `--daemon` > `OWB_DAEMON` > local default; `--token` >
+  `OWB_TOKEN` (used when `--daemon` or `OWB_DAEMON` is set) > local config.
+- **Health check:** use `open-webbridge call list_tabs` (`open-webbridge status`
+  currently checks the local daemon only).
+- **Files:** `screenshot`, `save_as_pdf`, and `annotations {"op":"screenshot"}`
+  save files to `~/.open-webbridge/files/` on the **remote daemon host** (and
+  `upload` reads paths on that host).
+- **Setup & security:** see `references/operations.md` for `open-webbridge bind remote`
+  on the browser host and SSH port forwarding on untrusted networks.
 
 ## Tools
 
