@@ -6,6 +6,9 @@
 import * as ws from "./ws-client.js";
 import { handleTabRemoved } from "./sessions.js";
 import * as annotations from "./annotations/mode.js";
+import { cleanupTab as cleanupWaitForTab } from "./tools/wait_for.js";
+import { cleanupTab as cleanupConsoleTab } from "./tools/console.js";
+import { cleanupTab as cleanupNetworkTab } from "./tools/network.js";
 
 const KEEPALIVE_ALARM = "owb-keepalive";
 
@@ -32,6 +35,9 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 chrome.tabs.onRemoved.addListener((tabId) => {
   handleTabRemoved(tabId);
   annotations.handleTabRemoved(tabId);
+  cleanupWaitForTab(tabId);
+  cleanupConsoleTab(tabId);
+  cleanupNetworkTab(tabId);
 });
 
 // Re-inject the annotation overlay after a navigation or reload, so a human who

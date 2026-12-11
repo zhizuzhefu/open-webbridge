@@ -13,6 +13,9 @@ import { download } from "./tools/downloads.js";
 import { dialog } from "./tools/dialogs.js";
 import { cookies } from "./tools/cookies.js";
 import { annotate, annotations } from "./tools/annotate.js";
+import { wait_for } from "./tools/wait_for.js";
+import { console as consoleTool } from "./tools/console.js";
+import { storage } from "./tools/storage.js";
 
 const handlers = {
   // tabs / sessions
@@ -23,8 +26,12 @@ const handlers = {
   activate_tab: tabs.activate_tab,
   close_tab: tabs.close_tab,
   close_session: tabs.close_session,
-  // reading
+  go_back: tabs.go_back,
+  go_forward: tabs.go_forward,
+  reload: tabs.reload,
+  // reading / waiting
   snapshot,
+  wait_for,
   evaluate,
   frames,
   // interaction
@@ -43,12 +50,14 @@ const handlers = {
   // human ↔ AI annotations
   annotate,
   annotations,
-  // network / emulation / downloads / dialogs / cookies
+  // network / console / emulation / downloads / dialogs / cookies / storage
   network,
+  console: consoleTool,
   emulate,
   download,
   dialog,
   cookies,
+  storage,
 };
 
 export async function dispatch(action, args, session, options) {
