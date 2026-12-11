@@ -60,20 +60,30 @@ Your chosen AI agent controls how it processes tool results.
 - **Operate authenticated sites.** Work runs in your real browser profile, so the
   agent reaches anything you are already logged into — internal dashboards, SaaS
   applications, admin consoles, web mail — without re-authenticating or API keys.
-- **Read pages reliably.** The agent receives a clean, labelled outline of each
-  page (based on its accessibility structure) and targets elements by meaning, so
-  automations keep working even when a site's styling or markup changes.
-- **Interact like a person.** Click, type into inputs and rich text editors,
-  choose dropdown options, hover, scroll, press keys, drag, tap, and upload files.
+- **Read pages & wait reliably.** The agent receives a clean, labelled outline
+  of each page (with ARIA states, optional subtree `selector`, and
+  `interactiveOnly` filtering) and can wait on element visibility/detachment,
+  text, URL patterns, JS conditions, or `networkIdle` via `wait_for`.
+- **Interact like a person.** Click (left/right/middle, double/multi-click,
+  modifiers), type into inputs and rich text editors, choose dropdown options,
+  hover, scroll (element, window, container, or `mouseWheel`), press key combos,
+  drag, tap, and upload files.
 - **Run JavaScript** in the context of a page to read values or perform custom
   logic.
-- **Capture output.** Save full-page or single-element screenshots and export
-  pages to PDF. Captured files are written to disk and referenced by path.
+- **Capture output.** Save viewport, element, or full-page screenshots and
+  export pages to PDF. Captured files are written to the caller's local disk and
+  referenced by path (even in remote mode).
 - **Annotate pages by hand.** Click elements in a live page and attach comments;
   the agent reads them back with a usable selector and a picture of the element,
   and marks each one handled — so "this is broken" points at something exact.
-- **Inspect and emulate.** Record network requests and responses; emulate device
-  screen size, user agent, and geolocation.
+- **Inspect, mock & manage state.** Capture console logs and exceptions, inspect
+  full network request/response headers, bodies, and timing, intercept/mock/abort
+  requests with CDP `Fetch`, read/write/delete cookies (including `HttpOnly`) and
+  `localStorage`/`sessionStorage`, and emulate device screen size, user agent,
+  and geolocation.
+- **Connect via CLI or MCP.** Drive actions with `open-webbridge call` or expose
+  all tools to MCP clients via `open-webbridge mcp`, with optional lightweight
+  `trace` logging and automatic failure screenshots.
 - **Manage files and pop-ups.** Start, list, and cancel downloads; handle native
   browser dialogs (alert / confirm / prompt) automatically so tasks never stall.
 - **Work across frames.** Operate inside embedded (including cross-origin)
@@ -202,7 +212,8 @@ the page's accessibility structure rather than its CSS, they remain valid across
 cosmetic changes to the site. Take a fresh `snapshot` after the page changes.
 
 **Captured files.** Screenshots and PDFs are written to
-`~/.open-webbridge/files/`. The action returns the file path so that large image
+`~/.open-webbridge/files/` on the **caller's** machine (including when driving a
+remote daemon). The action returns the local file path so that large image
 data is never returned inline.
 
 **Access token.** A secret token, generated on first run and stored in your
@@ -223,46 +234,112 @@ open-webbridge <command> [options]
 | `start [--host H] [--port N]` | Start the background service. `--host` and `--port` are saved to the configuration. |
 | `stop` | Stop the service. |
 | `restart` | Restart the service. |
-| `status` | Print local service and connection status as JSON. (Currently queries the local daemon only; for a remote daemon set via `OWB_DAEMON`, probe with `open-webbridge call list_tabs`.) |
+| `status [--daemon URL] [--token TOKEN]` | Print service and connection status as JSON (supports both local and remote daemons; Env: `OWB_DAEMON`, `OWB_TOKEN`). |
 | `url` | Print the connection link (with token) for the extension. |
 | `token` | Print the access token. |
 | `logs [-n N] [-f]` | Show the last `N` log lines; `-f` follows the log live. |
 | `update [--check] [--force]` | Update the service to the latest release. `--check` only reports availability. |
 | `bind <host> [--port N]` | Set the network binding (`local`/`127.0.0.1`, or `remote`/`0.0.0.0`) and restart. See [Remote operation](#10-remote-operation). |
-| `call <action> [options]` | Perform a browser action (see below). |
-| `version` | Print the version. |
-| `help` | Show usage. |
+| `call <action> [options]` | Perform a browser action (or local `trace` action — see below). |
+| `trace start\|stop\|status\|list\|clear [--session S] [--limit N]` | Manage client-side JSONL trace logs and automatic failure screenshots. |
+| `mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]` | Run the stdio JSON-RPC 2.0 MCP server (logs on `stderr` only). |
+| `ratelimit` (`rl`) `list \| set <domain> --per <sec> [--max N] \| clear <domain> \| --all` | Throttle navigations per domain (hot-reloaded without restarting). |
+| `tablimit` (`tl`) `list \| set <domain> --max N \| clear <domain> \| --all` | Cap concurrent Open WebBridge tabs per domain (hot-reloaded without restarting). |
+| `version` (`-v`, `--version`) | Print the version. |
+| `help` (`-h`, `--help`) | Show usage. |
 
 ### The `call` command
 
 ```bash
 open-webbridge call <action> [--session NAME] [--args '<json>'] [json] \
-                             [--daemon URL] [--token TOKEN]
+                             [--daemon URL] [--token TOKEN] [--trace]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `<action>` | The action to perform (see [Action reference](#8-action-reference)). |
+| `<action>` | The action to perform (see [Action reference](#8-action-reference)), or `trace`. |
 | `--session NAME` | The session (tab group) to act in. Default: `default`. |
 | `--args '<json>'` | The action's arguments as a JSON object. Arguments may also be given as a trailing JSON string. |
 | `--daemon URL` | Send the instruction to a remote service instead of the local one. Also settable via the `OWB_DAEMON` environment variable. |
-| `--token TOKEN` | Access token for a remote service. Also settable via `OWB_TOKEN`. |
+| `--token TOKEN` | Access token for a remote service. Also settable via `OWB_TOKEN` (applied when `--daemon` or `OWB_DAEMON` is set). |
+| `--trace` | Record this call to `~/.open-webbridge/traces/` and capture a failure screenshot if it fails. Also settable via `OWB_TRACE=1` or `true`. |
 
 The command prints a JSON result of the form `{"ok": true, "data": …}` or
-`{"ok": false, "error": "…"}` and exits non-zero on failure.
+`{"ok": false, "error": "…"}` and exits non-zero on failure. When `--trace` (or
+persistent tracing) triggers a failure screenshot, `[trace] failure screenshot: <path>`
+is printed to `stderr` so `stdout` stays valid JSON.
+
+### The `trace` command
+
+```bash
+open-webbridge trace start|stop|status|list|clear [--session S] [--limit N]
+```
+
+Trace state (`state.json`) and per-session JSONL logs (`<session>.jsonl`) are
+stored on the caller machine under `~/.open-webbridge/traces/` (`0700` directory,
+`0600` files). Sensitive top-level keys (`token`, `password`, `secret`,
+`authorization`) are replaced with `"[REDACTED]"` and serialized args are capped at
+512 bytes. When tracing is enabled for a session (or globally via `trace start`
+without `--session`, or via `--trace` / `OWB_TRACE=1`), a failed browser call
+automatically captures one 10s-timeout PNG screenshot (saved locally even in
+remote mode) unless the action itself is non-capturable (`screenshot`,
+`save_as_pdf`, `trace`, `status`, `list_tabs`, `list_sessions`, `close_tab`,
+`close_session`) or the error indicates no open tab, disconnected extension, or
+invalid token. You can also invoke `open-webbridge call trace --args '{"cmd":"list"}'`.
+
+### The `mcp` command
+
+```bash
+open-webbridge mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]
+```
+
+Starts a zero-dependency, newline-delimited JSON-RPC 2.0 stdio MCP server
+supporting `initialize`, `notifications/initialized`, `ping`, `tools/list`, and
+`tools/call`. All logs go strictly to `stderr`. It exposes all 34 browser tools
+plus `status` and `trace`, and every tool accepts an optional `session` field to
+override `--session`. Example MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "open-webbridge": {
+      "command": "open-webbridge",
+      "args": ["mcp", "--session", "default"]
+    }
+  }
+}
+```
+
+To connect an MCP client to a **remote** browser host:
+
+```json
+{
+  "mcpServers": {
+    "open-webbridge-remote": {
+      "command": "open-webbridge",
+      "args": ["mcp", "--session", "work", "--trace"],
+      "env": {
+        "OWB_DAEMON": "http://<remote-host>:9234",
+        "OWB_TOKEN": "<token>"
+      }
+    }
+  }
+}
+```
 
 ### The `status` result
 
 | Field | Meaning |
 |-------|---------|
-| `running` | The service is listening. |
+| `running` | The service is listening (`false` with `"remote": true` if a remote target is unreachable). |
 | `host`, `port` | The address the service is bound to. |
-| `remote` | Whether the command endpoint is exposed beyond loopback. |
+| `remote` | Whether the command endpoint is exposed beyond loopback (or a remote daemon is unreachable). |
 | `version` | Service version. |
 | `extension_connected` | Whether the browser extension is attached. |
 | `extension_version` | Version reported by the extension. |
 | `extension_compatible` | Whether the extension's protocol version matches the daemon's. |
 | `uptime_seconds` | Service uptime. |
+| `rate_limits`, `rate_limit_status`, `domain_tab_limits` | Configured per-domain rate/tab caps and live throttling counters (when set). |
 
 ## 8. Action reference
 
@@ -282,9 +359,14 @@ iframe.
 | `activate_tab` | `tabId` (number, optional) | `{ tabId }` |
 | `close_tab` | — | `{ closed }` |
 | `close_session` | `groupId` (number, optional) | `{ closed }` |
+| `go_back` | `timeoutMs` (number, optional, default `30000`) | `{ success, url, tabId, title }` |
+| `go_forward` | `timeoutMs` (number, optional, default `30000`) | `{ success, url, tabId, title }` |
+| `reload` | `ignoreCache` (bool, optional); `timeoutMs` (number, optional) | `{ success, url, tabId, title }` |
 
 Use `newTab: true` on the first `navigate` of a session. Call `close_session`
-when a task is finished.
+when a task is finished. `go_back`, `go_forward`, and `reload` wait for page load
+or bfcache restoration to finish (`go_back` / `go_forward` error cleanly when at
+the start or end of history).
 
 Sessions live only in the browser's tab groups (titled with the session name),
 so a service-worker reload, an extension update, or a daemon restart can leave
@@ -294,60 +376,84 @@ re-adopt an orphan by name instead of spawning a duplicate. Use `list_sessions`
 to discover every group (including orphans, flagged `orphaned: true`) and
 `close_session` with a `groupId` to clear a specific one.
 
-### Reading a page
+### Reading and waiting
 
 | Action | Arguments | Returns |
 |--------|-----------|---------|
-| `snapshot` | `frame` (string, optional) | `{ url, title, frame, refCount, tree }` |
+| `snapshot` | `selector` (CSS or `@eN`, optional); `interactiveOnly` (bool, optional); `frame` (string, optional) | `{ url, title, frame, refCount, tree }` |
+| `wait_for` | `selector`; `state` (`visible` \| `attached` \| `hidden` \| `detached` \| `networkidle`); `text`; `url` (substring, `*`, `/regex/flags`); `condition` (JS expr, supports `await`); `networkIdle` (bool); `idleMs` (500); `timeout` (30000); `interval` (100); `frame` | `{ success, waitedMs, matched, frame }` |
 | `evaluate` | `code` (string, required); `frame` (string, optional) | `{ type, value }` |
 | `frames` | — | `{ tabId, count, frames: [ { targetId, type, url, title, attached } ] }` |
 
-`snapshot` is the primary way to read a page and to locate elements. `evaluate`
-runs JavaScript and returns its (JSON-serialisable) result; it supports `await`.
+`snapshot` is the primary way to read a page and to locate elements. Nodes
+emit ARIA state tags (`[disabled]`, `[checked]` / `[checked=mixed]`,
+`[expanded]`, `[selected]`, `[focused]`, `[required]`, `[invalid]` /
+`[invalid=grammar|spelling]`) when active; pass `selector` to capture a partial
+container subtree or `interactiveOnly: true` for a compact interactive-only tree.
+`wait_for` combines all supplied conditions with AND semantics and retries across
+transient navigation context destruction. `evaluate` runs JavaScript and returns
+its (JSON-serialisable) result; it supports `await`.
 
 ### Interaction
 
 | Action | Arguments | Returns |
 |--------|-----------|---------|
-| `click` | `selector` (`@eN` reference or CSS, required); `frame` | `{ tag, text, method }` |
+| `click` | `selector` (`@eN` reference or CSS, required); `button` (`left` \| `right` \| `middle`); `clickCount`; `doubleClick` / `dblclick` (bool); `modifiers` (Alt/Control/Meta/Shift); `frame` | `{ success, method, button, clickCount, tag, text }` |
 | `fill` | `selector` (required); `value` (string); `frame` | `{ mode, tag }` |
 | `hover` | `selector`, or `x` and `y`; `frame` | `{ success }` |
-| `scroll` | `selector`, or `x` and `y`; `frame` | `{ success, mode }` |
-| `press_key` | `key` (e.g. `Enter`, `Tab`, `Escape`, `ArrowDown`, or a single character); `selector` (optional); `frame` | `{ key }` |
+| `scroll` | `selector`, `x`, `y`, `deltaX`, `deltaY`, `top`, `left`, `atX`, `atY`, `wheel` (bool), `mode` (`element` \| `window` \| `container` \| `wheel`), `modifiers`, `frame` | `{ success, mode, ... }` |
+| `press_key` | `key` (e.g. `Enter`, `Control+A`, `Meta+Shift+Z`, `Control++`, `F5`); `selector` (optional); `modifiers` (optional); `frame` | `{ success, key, modifiers? }` |
 | `select_option` | `selector` (required); `value` or `label`; `frame` | `{ value }` |
 | `drag` | `from` and `to` (selectors), or `fromX`/`fromY` and `toX`/`toY`; `frame` | `{ from, to }` |
 | `tap` | `selector`, or `x` and `y`; `frame` | `{ point, mode }` |
-| `upload` | `selector` (required); `files` (array of absolute paths, required); `frame` | `{ fileCount }` |
+| `upload` | `selector` (required); `files` (array of absolute paths on browser host, required); `frame` | `{ fileCount }` |
 
 `fill` replaces existing content. To append, read the current value with
-`evaluate`, concatenate, and `fill` the result.
+`evaluate`, concatenate, and `fill` the result. For `scroll`, passing `selector`
+plus `x`/`y`/`deltaX`/`deltaY`/`top`/`left` scrolls inside that container
+(`mode: "container"`, returning `scrollLeft`, `scrollTop`, `scrollWidth`,
+`scrollHeight`); passing `wheel: true` or `mode: "wheel"` dispatches a CDP
+`mouseWheel` event.
 
 ### Capture
 
 | Action | Arguments | Returns |
 |--------|-----------|---------|
-| `screenshot` | `format` (`png` or `jpeg`); `quality` (0–100, for JPEG); `selector` (optional, capture one element) | `{ path, format, sizeBytes }` |
+| `screenshot` | `format` (`png` or `jpeg`); `quality` (0–100, for JPEG); `selector` (optional); `fullPage` (bool, capture entire scrollable page) | `{ path, format, sizeBytes, fullPage }` |
 | `save_as_pdf` | `paper_format` (`letter`/`a4`/`legal`/`a3`/`tabloid`); `landscape` (bool); `scale` (0.1–2.0); `print_background` (bool); `file_name` (string) | `{ path, sizeBytes }` |
 
-### Inspect and emulate
+### Inspect, mock, and state
 
 | Action | Arguments | Returns |
 |--------|-----------|---------|
-| `network` | `cmd` (`start` / `stop` / `list` / `detail`); `filter` (substring, for `list`); `requestId` (for `detail`) | request/response data |
-| `cookies` | `cmd` (`get` / `all`); `domain` (filter, optional); `urls` (origins, for `get`) | `{ count, cookies, header }` — includes **HttpOnly** cookies |
+| `network` | `cmd` (`start` / `stop` / `list` / `detail` / `route` / `mock` / `abort` / `unroute` / `routes`); `filter`, `requestId`; `urlPattern`, `method`, `resourceType`, `action` (`fulfill` / `abort` / `continue`), `status`, `headers`/`responseHeaders`, `body`, `contentType`, `errorReason`, `id` | Traffic summaries/details (headers, POST body, timing, failure info) or Fetch route status |
+| `console` | `cmd` (`start` / `stop` / `list` / `clear`, default `list`); `level` (string or array); `source` (`console` / `exception` / `log`); `filter`; `limit` (default `200`, max `500`); `clear` (bool); `frame` | `{ count, capturing, entries }` or `{ success, ... }` |
+| `cookies` | `cmd` (`get` / `all` / `set` / `delete` / `clear`, default `get`); `domain`; `urls`; `name`, `value`, `url`, `path`, `secure`, `httpOnly`, `sameSite`, `expires`; `all` (bool for `clear`) | `{ count, cookies, header }` or `{ success, ... }` — includes **HttpOnly** cookies |
+| `storage` | `type` (`local` / `session`, default `local`); `cmd` (`get` / `list` / `set` / `delete` / `remove` / `clear`, default `get`); `key`, `value`, `prefix`, `filter`, `frame` | `get` → `{ type, key, exists, value }`; `list` → `{ type, count, items: [{ key, value }] }`; write/clear → `{ success, type, ... }` |
 | `emulate` | `device` `{ width, height, deviceScaleFactor, mobile }`; `userAgent` (string); `geolocation` `{ latitude, longitude, accuracy }`; `clear` (bool) | `{ applied }` |
 
-For `network`, call `start`, perform the activity, then `list` (optionally
-filtered) and `detail` for a specific request. For `emulate` geolocation, the
-site must already have geolocation permission for the override to take effect.
+For `network`, call `start`, perform the activity, then `list` (compact summary
+with `durationMs`, `encodedDataLength`, `failed`, `errorText`, `hasPostData`) and
+`detail` (includes `requestHeaders`, `responseHeaders`, `requestBody`/`postData`,
+`timing`, and failure fields without crashing when no response body exists). Use
+`route` / `mock` / `abort` / `unroute` / `routes` to intercept requests via CDP
+`Fetch` (supports UTF-8 Unicode/JSON mock bodies; `unroute` disables `Fetch` when
+no rules remain).
 
-`cookies` reads the browser's real cookie jar over the DevTools Protocol, so it
-returns **HttpOnly** cookies too — the login tokens that page JS
-(`document.cookie`, hence `evaluate`) can never see. `cmd:"get"` (default)
-returns the cookies scoped to the active tab's page; `cmd:"all"` returns the
-whole profile's jar (filter with `domain`). Each cookie carries `httpOnly`,
-`secure`, `sameSite`, and `expires`; the result also includes a ready-to-paste
-`header` string for use as a request `Cookie:` header.
+For `console`, `"warning"` is normalized to `"warn"`, up to 500 entries per
+target are retained in a ring buffer, and messages are truncated at 2000 chars.
+
+`cookies` reads and modifies the browser's real cookie jar over CDP, so it
+includes **HttpOnly** cookies that page JS (`document.cookie`) cannot see.
+`cmd: "set"` and `cmd: "delete"` default to the active tab's URL when `url` and
+`domain` are omitted. **Safety guard:** `cmd: "clear"` only clears the active
+tab's URL or explicit `domain`/`urls` scope, and calls `Network.clearBrowserCookies`
+**only when `all: true` is explicitly passed**.
+
+For `storage`, `cmd: "list"` (or `cmd: "get"` without `key`) returns
+`{ type, count, items: [{ key, value }] }`. Passing `frame` accesses storage in
+a cross-origin iframe. For `emulate` geolocation, the site must already have
+geolocation permission for the override to take effect.
 
 ### Annotations (marking up a page by hand)
 
@@ -453,6 +559,29 @@ open-webbridge call annotations --args '{"op":"resolve","ids":["a1"],"note":"fix
 open-webbridge call annotations --args '{"op":"clear"}'
 ```
 
+**Wait for readiness, capture console logs, and mock an API response:**
+
+```bash
+open-webbridge call console --session net --args '{"cmd":"start"}'
+open-webbridge call network --session net --args '{"cmd":"mock","urlPattern":"*/api/user*","status":200,"body":{"name":"Demo"}}'
+open-webbridge call navigate --session net --args '{"url":"https://example.com","newTab":true}'
+open-webbridge call wait_for --session net --args '{"selector":"main","state":"visible","networkIdle":true}'
+open-webbridge call console --session net --args '{"cmd":"list","level":["warn","error"]}'
+open-webbridge call network --session net --args '{"cmd":"unroute"}'
+```
+
+**Manage cookies, Web Storage, and failure tracing:**
+
+```bash
+open-webbridge trace start --session qa
+open-webbridge call cookies --session qa --args '{"cmd":"set","name":"preview","value":"1","path":"/"}'
+open-webbridge call storage --session qa --args '{"type":"local","cmd":"set","key":"theme","value":"dark"}'
+open-webbridge call storage --session qa --args '{"type":"local","cmd":"list"}'
+open-webbridge call screenshot --session qa --args '{"fullPage":true}'
+open-webbridge trace list --session qa --limit 20
+open-webbridge trace stop --session qa
+```
+
 **Run two jobs in parallel** by using distinct session names:
 
 ```bash
@@ -465,7 +594,7 @@ open-webbridge call navigate --session filing   --args '{"url":"https://admin.ex
 Open WebBridge **natively supports cross-host direct connection** — no SSH
 command wrapper is required on a trusted network. The browser and the service
 always run on the same machine; to drive that browser from another machine,
-expose the `/command` endpoint on the browser host:
+expose the `/command` (and `/status`) HTTP endpoint on the browser host:
 
 ```bash
 # On the machine running Chrome:
@@ -476,24 +605,28 @@ open-webbridge bind local       # revert to 127.0.0.1 when finished
 
 From another machine, set `OWB_DAEMON` and `OWB_TOKEN` once (for AI agents or
 CI, injecting them through an environment / secret manager keeps the token out
-of prompts), then run standard `open-webbridge call` commands unchanged:
+of prompts), then run standard `open-webbridge` commands unchanged:
 
 ```bash
 export OWB_DAEMON="http://<remote-host>:9234"
 export OWB_TOKEN="<token>"
 
-# Health check (returns {"ok":true,...} when the remote daemon and extension are ready)
-open-webbridge call list_tabs
+# Health check (queries GET /status on the remote daemon directly)
+open-webbridge status
 
 # Run browser actions just like local mode:
 open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
 open-webbridge call snapshot --session work
+
+# Or run a local stdio MCP server pointing at the remote daemon:
+open-webbridge mcp --session work --trace
 ```
 
 You can also pass per-call flags (which take precedence over environment
 variables):
 
 ```bash
+open-webbridge status --daemon http://<remote-host>:9234 --token <token>
 open-webbridge call snapshot --session work \
   --daemon http://<remote-host>:9234 --token <token>
 ```
@@ -501,19 +634,22 @@ open-webbridge call snapshot --session work \
 **Good to know for remote mode:**
 
 - **Precedence:** `--daemon` > `OWB_DAEMON` > local default; `--token` >
-  `OWB_TOKEN` (applied when `--daemon` or `OWB_DAEMON` is set) > local config.
-- **Health check:** `open-webbridge status` currently checks the **local**
-  daemon only. When `OWB_DAEMON` is configured, use
-  `open-webbridge call list_tabs` to verify connectivity.
-- **File paths:** `screenshot`, `save_as_pdf`, and element screenshots write to
-  `~/.open-webbridge/files/` on the **browser host** (and `upload` reads paths
-  on that host).
+  `OWB_TOKEN` (applied only when `--daemon` or `OWB_DAEMON` is set) > local config.
+- **Health check:** `open-webbridge status` natively queries `GET /status` on
+  the remote daemon (never reads local `daemon.pid`). If unreachable, it prints
+  `{"running":false,"remote":true,"error":"..."}` (exit 0); HTTP 401/non-200
+  prints an error and exits non-zero.
+- **File paths:** `screenshot`, `save_as_pdf`, and `annotations {"op":"screenshot"}`
+  send `X-OWB-Return-File: 1` so the remote daemon returns base64 inline and the
+  caller saves decoded files to **caller's local** `~/.open-webbridge/files/`
+  (returning a local `path` without leaving files on the remote daemon). `upload`
+  still reads paths on the **browser host**.
 - **Security:** the `/ws` control channel between the service and the browser
   always stays loopback-only, so a remote party can never attach as the browser.
   Remote `/command` traffic is authenticated by token but **unencrypted** — use
   it only on a trusted LAN, or keep `bind local` and forward the port over an
   SSH tunnel (`ssh -L 9234:127.0.0.1:9234 <user>@<remote-host>`, then
-  `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<token> open-webbridge call …`).
+  `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<token> open-webbridge status`).
 
 See [`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)
 for details.
@@ -528,7 +664,8 @@ All data is stored under `~/.open-webbridge/`:
 ├── config.json             configuration (permissions 0600)
 ├── daemon.pid              process id of the running service
 ├── logs/daemon.log         activity log
-└── files/                  saved screenshots and PDFs
+├── files/                  saved screenshots and PDFs (local & remote-returned)
+└── traces/                 client-side trace state.json & <session>.jsonl (0700/0600)
 ```
 
 `config.json` contains:
@@ -539,6 +676,8 @@ All data is stored under `~/.open-webbridge/`:
 | `port` | `9234` | TCP port. |
 | `token` | generated | Access token required for every instruction. |
 | `auto_update` | `true` for new installations | Automatically installs newer releases on macOS and Linux. Windows reports availability in the log. |
+| `rate_limits` | empty | Optional per-domain navigation rate limits managed via `open-webbridge ratelimit`. |
+| `domain_tab_limits` | empty | Optional per-domain concurrent tab caps managed via `open-webbridge tablimit`. |
 
 Edit the file while the service is stopped, then `open-webbridge start`.
 

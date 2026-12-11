@@ -52,16 +52,26 @@ Open WebBridge 由三个部分组成,只需安装一次:
 
 - **操作已登录的站点。** 操作在你真实的浏览器配置档中进行,因此 AI 能访问你已
   登录的一切——内部仪表盘、SaaS 应用、管理后台、网页邮箱——无需重新登录或 API 密钥。
-- **可靠地读取页面。** AI 收到的是页面的结构化、带标签的清晰大纲(基于无障碍结构),
-  并按语义定位元素,因此即便站点样式或标记发生变化,自动化仍能继续工作。
-- **像人一样交互。** 点击、在输入框与富文本编辑器中输入、选择下拉项、悬停、滚动、
-  按键、拖拽、轻触、上传文件。
-- **运行 JavaScript**:在页面上下文中执行,读取值或实现自定义逻辑。
-- **捕获输出。** 保存整页或单个元素的截图,导出页面为 PDF。文件写入磁盘并以路径返回。
-- **在页面上手工标注。** 直接点击真实页面上的元素并写下评论;AI 读回这些标注时,
-  能拿到可用的选择器和该元素的截图,并逐条标记为已处理——让“这里有问题”精确落到
-  某个元素上,而不只是一段描述。
-- **检查与模拟。** 记录网络请求与响应;模拟设备屏幕尺寸、User-Agent 与地理位置。
+- **可靠地读取与等待页面。** AI 收到的是页面的结构化、带标签的清晰大纲（基于
+  无障碍结构，支持无障碍状态标签、局部子树 `selector` 与 `interactiveOnly` 精简
+  过滤），并可通过 `wait_for` 等待元素可见/隐藏/附着/移除、文本、URL 模式、JS 条件
+  或 `networkIdle`。
+- **像人一样交互。** 点击（支持左键/右键/中键、双击/连击与修饰键）、在输入框与富文本
+  编辑器中输入、选择下拉项、悬停、滚动（元素、窗口、容器内部滚动或 `mouseWheel`
+  滚轮事件）、组合按键、拖拽、轻触、上传文件。
+- **运行 JavaScript**：在页面上下文中执行，读取值或实现自定义逻辑。
+- **捕获输出。** 保存视口、单个元素或整页截图（`fullPage`），导出页面为 PDF。文件
+  写入调用端本机磁盘并以路径返回（远程模式下亦回传到调用端本地）。
+- **在页面上手工标注。** 直接点击真实页面上的元素并写下评论；AI 读回这些标注时，
+  能拿到可用的选择器和该元素的截图，并逐条标记为已处理——让“这里有问题”精确落到
+  某个元素上，而不只是一段描述。
+- **检查、拦截与状态管理。** 捕获控制台日志与未捕获异常；查看完整网络请求/响应头、
+  请求体、耗时与失败原因；通过 CDP `Fetch` 拦截/Mock/中止请求；读写删 Cookie
+  （包含 `HttpOnly`）与 `localStorage`/`sessionStorage`；模拟设备屏幕尺寸、
+  User-Agent 与地理位置。
+- **CLI 与 MCP 双入口。** 通过 `open-webbridge call` 下达单步指令，或通过
+  `open-webbridge mcp` 启动标准 stdio MCP 服务，并支持轻量 `trace` 日志与失败自动
+  截图留证。
 - **管理文件与弹窗。** 启动、列出、取消下载;自动处理浏览器原生对话框
   (alert / confirm / prompt),使任务不会卡死。
 - **跨框架工作。** 可在嵌入式(含跨域)iframe 内操作,而不仅限于顶层页面。
@@ -174,8 +184,8 @@ open-webbridge status
 被标注为 `@e1`、`@e2` 等。将这些标签传给 `click`、`fill` 等动作。由于这些标签来自页面
 的无障碍结构而非 CSS,它们在站点外观变动后仍然有效。页面变化后请重新 `snapshot`。
 
-**捕获的文件。** 截图与 PDF 写入 `~/.open-webbridge/files/`,动作返回文件路径,从而
-不会内联返回庞大的图像数据。
+**捕获的文件。** 截图与 PDF 写入**调用端本机**的 `~/.open-webbridge/files/`
+（即便操控远程守护进程也会回传落盘在调用端本机），动作返回本地文件路径，从而不会内联返回庞大的图像数据。
 
 **访问令牌(Access token)。** 首次运行时生成、保存在配置文件中的密钥令牌,是每条指令
 的必备凭据。命令行工具会自动附带它。这可防止你机器上的其它程序或网页驱动你的浏览器。
@@ -193,46 +203,107 @@ open-webbridge <command> [options]
 | `start [--host H] [--port N]` | 启动后台服务。`--host` 与 `--port` 会写入配置。 |
 | `stop` | 停止服务。 |
 | `restart` | 重启服务。 |
-| `status` | 以 JSON 打印本地服务与连接状态。（当前仅查询本机服务；若通过 `OWB_DAEMON` 连接远程服务，请用 `open-webbridge call list_tabs` 探活。） |
+| `status [--daemon URL] [--token TOKEN]` | 以 JSON 打印服务与连接状态（同时支持本机与远程服务；环境变量：`OWB_DAEMON`、`OWB_TOKEN`）。 |
 | `url` | 打印供扩展使用的连接链接(含令牌)。 |
 | `token` | 打印访问令牌。 |
 | `logs [-n N] [-f]` | 显示最近 `N` 行日志;`-f` 实时跟随。 |
 | `update [--check] [--force]` | 更新服务到最新发布版本。`--check` 仅检查是否有更新。 |
 | `bind <host> [--port N]` | 设置网络绑定(`local`/`127.0.0.1` 或 `remote`/`0.0.0.0`)并重启。见[远程操作](#10-远程操作)。 |
-| `call <action> [options]` | 执行一个浏览器动作(见下)。 |
-| `version` | 打印版本。 |
-| `help` | 显示用法。 |
+| `call <action> [options]` | 执行一个浏览器动作（或本地 `trace` 动作，见下）。 |
+| `trace start\|stop\|status\|list\|clear [--session S] [--limit N]` | 管理调用端 JSONL 操作追踪日志与失败自动截图留证。 |
+| `mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]` | 启动 stdio JSON-RPC 2.0 MCP 服务（日志仅写 `stderr`）。 |
+| `ratelimit`（`rl`）`list \| set <domain> --per <sec> [--max N] \| clear <domain> \| --all` | 按域名限制导航频率（热加载生效，无需重启服务）。 |
+| `tablimit`（`tl`）`list \| set <domain> --max N \| clear <domain> \| --all` | 限制单个域名的并发标签页数量（热加载生效，无需重启服务）。 |
+| `version`（`-v`、`--version`） | 打印版本。 |
+| `help`（`-h`、`--help`） | 显示用法。 |
 
 ### `call` 命令
 
 ```bash
 open-webbridge call <action> [--session NAME] [--args '<json>'] [json] \
-                             [--daemon URL] [--token TOKEN]
+                             [--daemon URL] [--token TOKEN] [--trace]
 ```
 
 | 选项 | 说明 |
 |------|------|
-| `<action>` | 要执行的动作(见[动作参考](#8-动作参考))。 |
+| `<action>` | 要执行的动作(见[动作参考](#8-动作参考))，或 `trace`。 |
 | `--session NAME` | 操作所在的会话(标签分组)。默认 `default`。 |
 | `--args '<json>'` | 动作参数,JSON 对象。也可作为末尾的 JSON 字符串给出。 |
 | `--daemon URL` | 将指令发往远程服务而非本地服务。也可用环境变量 `OWB_DAEMON` 设置。 |
-| `--token TOKEN` | 远程服务的访问令牌。也可用环境变量 `OWB_TOKEN` 设置。 |
+| `--token TOKEN` | 远程服务的访问令牌。也可用环境变量 `OWB_TOKEN`（指定 `--daemon` 或 `OWB_DAEMON` 时生效）设置。 |
+| `--trace` | 为本次调用记录追踪日志并在失败时自动截图。也可用环境变量 `OWB_TRACE=1` 或 `true` 开启。 |
 
 命令打印形如 `{"ok": true, "data": …}` 或 `{"ok": false, "error": "…"}` 的 JSON 结果,
-失败时以非零状态码退出。
+失败时以非零状态码退出。若 `--trace`（或持续追踪）触发了失败自动截图，路径会通过
+`stderr` 打印为 `[trace] failure screenshot: <path>`，不破坏 `stdout` 的纯 JSON 格式。
+
+### `trace` 命令
+
+```bash
+open-webbridge trace start|stop|status|list|clear [--session S] [--limit N]
+```
+
+追踪开关状态（`state.json`）与按会话分片的 JSONL 日志（`<session>.jsonl`）存放在调用端
+本机的 `~/.open-webbridge/traces/`（目录权限 `0700`，文件权限 `0600`）。顶层敏感字段
+（`token`、`password`、`secret`、`authorization`）会自动脱敏为 `"[REDACTED]"`，参数摘要
+截断至 512 字节。开启追踪后（按会话开启、全局 `trace start`，或通过 `--trace` / `OWB_TRACE=1`），
+当浏览器调用失败时会自动触发一次带 10 秒超时的 PNG 截图（远程模式下也会回传保存在调用端本机），
+但排除不可截图操作（`screenshot`、`save_as_pdf`、`trace`、`status`、`list_tabs`、
+`list_sessions`、`close_tab`、`close_session`）及无标签页、扩展未连接或令牌错误等场景。
+也可通过 `open-webbridge call trace --args '{"cmd":"list"}'` 调用。
+
+### `mcp` 命令
+
+```bash
+open-webbridge mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]
+```
+
+启动零第三方依赖、换行分隔的 JSON-RPC 2.0 stdio MCP 服务，支持 `initialize`、
+`notifications/initialized`、`ping`、`tools/list` 与 `tools/call`。所有日志仅输出到
+`stderr`，绝不污染 `stdout`。服务暴露全部 34 个浏览器工具以及 `status` 与 `trace`，每个工具
+均支持传入可选 `session` 覆盖默认会话。MCP 客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "open-webbridge": {
+      "command": "open-webbridge",
+      "args": ["mcp", "--session", "default"]
+    }
+  }
+}
+```
+
+连接**远程**浏览器宿主时的 MCP 客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "open-webbridge-remote": {
+      "command": "open-webbridge",
+      "args": ["mcp", "--session", "work", "--trace"],
+      "env": {
+        "OWB_DAEMON": "http://<remote-host>:9234",
+        "OWB_TOKEN": "<token>"
+      }
+    }
+  }
+}
+```
 
 ### `status` 结果字段
 
 | 字段 | 含义 |
 |------|------|
-| `running` | 服务正在监听。 |
+| `running` | 服务正在监听（远程不可达时返回 `false` 并附带 `"remote": true`）。 |
 | `host`、`port` | 服务绑定的地址。 |
-| `remote` | 指令端点是否暴露到回环地址之外。 |
+| `remote` | 指令端点是否暴露到回环地址之外（或表示远程目标不可达）。 |
 | `version` | 服务版本。 |
 | `extension_connected` | 浏览器扩展是否已连接。 |
 | `extension_version` | 扩展上报的版本。 |
 | `extension_compatible` | 扩展的协议版本是否与守护进程一致。 |
 | `uptime_seconds` | 服务运行时长。 |
+| `rate_limits`、`rate_limit_status`、`domain_tab_limits` | 已配置的按域名限流/标签上限及实时限流计数（存在配置时返回）。 |
 
 ## 8. 动作参考
 
@@ -250,8 +321,13 @@ open-webbridge call <action> [--session NAME] [--args '<json>'] [json] \
 | `activate_tab` | `tabId`(数字,可选) | `{ tabId }` |
 | `close_tab` | — | `{ closed }` |
 | `close_session` | `groupId`(数字,可选) | `{ closed }` |
+| `go_back` | `timeoutMs`(数字,可选,默认 `30000`) | `{ success, url, tabId, title }` |
+| `go_forward` | `timeoutMs`(数字,可选,默认 `30000`) | `{ success, url, tabId, title }` |
+| `reload` | `ignoreCache`(布尔,可选);`timeoutMs`(数字,可选) | `{ success, url, tabId, title }` |
 
-会话的第一次 `navigate` 请用 `newTab: true`。任务结束时调用 `close_session`。
+会话的第一次 `navigate` 请用 `newTab: true`。任务结束时调用 `close_session`。`go_back`、
+`go_forward` 与 `reload` 会等待页面加载或 bfcache 恢复完成（到达历史首尾时 `go_back`/
+`go_forward` 会明确报错）。
 
 会话状态只存在于浏览器的标签分组里(分组标题即会话名),因此 service worker
 重载、扩展更新或守护进程重启都可能留下“无主”的遗留分组。现在在
@@ -260,56 +336,75 @@ open-webbridge call <action> [--session NAME] [--args '<json>'] [json] \
 `list_sessions` 可列出全部分组(无主分组会标记 `orphaned: true`),用带 `groupId`
 的 `close_session` 可精确关闭某一个分组。
 
-### 读取页面
+### 读取与等待页面
 
 | 动作 | 参数 | 返回 |
 |------|------|------|
-| `snapshot` | `frame`(字符串,可选) | `{ url, title, frame, refCount, tree }` |
+| `snapshot` | `selector`(CSS 或 `@eN`,可选);`interactiveOnly`(布尔,可选);`frame`(字符串,可选) | `{ url, title, frame, refCount, tree }` |
+| `wait_for` | `selector`;`state`(`visible` \| `attached` \| `hidden` \| `detached` \| `networkidle`);`text`;`url`(子串、`*` 通配或 `/regex/flags`);`condition`(支持 `await` 的 JS 表达式);`networkIdle`(布尔);`idleMs`(默认 `500`);`timeout`(默认 `30000`);`interval`(默认 `100`);`frame` | `{ success, waitedMs, matched, frame }` |
 | `evaluate` | `code`(字符串,必填);`frame`(字符串,可选) | `{ type, value }` |
 | `frames` | — | `{ tabId, count, frames: [ { targetId, type, url, title, attached } ] }` |
 
-`snapshot` 是读取页面与定位元素的首选。`evaluate` 运行 JavaScript 并返回其(可 JSON 序列化的)
-结果,支持 `await`。
+`snapshot` 是读取页面与定位元素的首选。存在活跃状态时会自动输出无障碍状态标签
+（`[disabled]`、`[checked]`/`[checked=mixed]`、`[expanded]`、`[selected]`、
+`[focused]`、`[required]`、`[invalid]`/`[invalid=grammar|spelling]`）；传入
+`selector` 可仅抓取局部容器子树，传入 `interactiveOnly: true` 可仅输出可交互节点并
+保留有效 `@eN` 引用。`wait_for` 将传入的多项条件以“与”语义组合，并会在页面导航上下文
+重建时自动重试。`evaluate` 运行 JavaScript 并返回其(可 JSON 序列化的)结果,支持 `await`。
 
 ### 交互
 
 | 动作 | 参数 | 返回 |
 |------|------|------|
-| `click` | `selector`(`@eN` 引用或 CSS,必填);`frame` | `{ tag, text, method }` |
+| `click` | `selector`(`@eN` 引用或 CSS,必填);`button`(`left` \| `right` \| `middle`);`clickCount`;`doubleClick`/`dblclick`(布尔);`modifiers`(Alt/Control/Meta/Shift);`frame` | `{ success, method, button, clickCount, tag, text }` |
 | `fill` | `selector`(必填);`value`(字符串);`frame` | `{ mode, tag }` |
 | `hover` | `selector`,或 `x` 与 `y`;`frame` | `{ success }` |
-| `scroll` | `selector`,或 `x` 与 `y`;`frame` | `{ success, mode }` |
-| `press_key` | `key`(如 `Enter`、`Tab`、`Escape`、`ArrowDown` 或单个字符);`selector`(可选);`frame` | `{ key }` |
+| `scroll` | `selector`、`x`、`y`、`deltaX`、`deltaY`、`top`、`left`、`atX`、`atY`、`wheel`(布尔)、`mode`(`element` \| `window` \| `container` \| `wheel`)、`modifiers`、`frame` | `{ success, mode, ... }` |
+| `press_key` | `key`(如 `Enter`、`Control+A`、`Meta+Shift+Z`、`Control++`、`F5`);`selector`(可选);`modifiers`(可选);`frame` | `{ success, key, modifiers? }` |
 | `select_option` | `selector`(必填);`value` 或 `label`;`frame` | `{ value }` |
 | `drag` | `from` 与 `to`(选择器),或 `fromX`/`fromY` 与 `toX`/`toY`;`frame` | `{ from, to }` |
 | `tap` | `selector`,或 `x` 与 `y`;`frame` | `{ point, mode }` |
-| `upload` | `selector`(必填);`files`(绝对路径数组,必填);`frame` | `{ fileCount }` |
+| `upload` | `selector`(必填);`files`(浏览器所在主机上的绝对路径数组,必填);`frame` | `{ fileCount }` |
 
 `fill` 会替换已有内容。若要追加,请先用 `evaluate` 读取当前值、拼接后再 `fill`。
+对于 `scroll`，传入 `selector` 与 `x`/`y`/`deltaX`/`deltaY`/`top`/`left` 时会在内部
+滚动容器内滚动（`mode: "container"`，返回 `scrollLeft`、`scrollTop`、`scrollWidth`、
+`scrollHeight`）；传入 `wheel: true` 或 `mode: "wheel"` 则派发 CDP `mouseWheel` 事件。
 
 ### 捕获
 
 | 动作 | 参数 | 返回 |
 |------|------|------|
-| `screenshot` | `format`(`png` 或 `jpeg`);`quality`(0–100,JPEG 用);`selector`(可选,捕获单个元素) | `{ path, format, sizeBytes }` |
+| `screenshot` | `format`(`png` 或 `jpeg`);`quality`(0–100,JPEG 用);`selector`(可选,捕获单个元素);`fullPage`(布尔,捕获整页可滚动内容) | `{ path, format, sizeBytes, fullPage }` |
 | `save_as_pdf` | `paper_format`(`letter`/`a4`/`legal`/`a3`/`tabloid`);`landscape`(布尔);`scale`(0.1–2.0);`print_background`(布尔);`file_name`(字符串) | `{ path, sizeBytes }` |
 
-### 检查与模拟
+### 检查、拦截与状态管理
 
 | 动作 | 参数 | 返回 |
 |------|------|------|
-| `network` | `cmd`(`start` / `stop` / `list` / `detail`);`filter`(子串,用于 `list`);`requestId`(用于 `detail`) | 请求/响应数据 |
-| `cookies` | `cmd`(`get` / `all`);`domain`(过滤,可选);`urls`(来源,用于 `get`) | `{ count, cookies, header }`——包含 **HttpOnly** Cookie |
+| `network` | `cmd`(`start` / `stop` / `list` / `detail` / `route` / `mock` / `abort` / `unroute` / `routes`);`filter`、`requestId`;`urlPattern`、`method`、`resourceType`、`action`(`fulfill` / `abort` / `continue`)、`status`、`headers`/`responseHeaders`、`body`、`contentType`、`errorReason`、`id` | 请求/响应详情或 Fetch 路由规则状态 |
+| `console` | `cmd`(`start` / `stop` / `list` / `clear`,默认 `list`);`level`(字符串或数组);`source`(`console` / `exception` / `log`);`filter`;`limit`(默认 `200`,最大 `500`);`clear`(布尔);`frame` | `{ count, capturing, entries }` 或 `{ success, ... }` |
+| `cookies` | `cmd`(`get` / `all` / `set` / `delete` / `clear`,默认 `get`);`domain`;`urls`;`name`、`value`、`url`、`path`、`secure`、`httpOnly`、`sameSite`、`expires`;`all`(布尔,用于 `clear`) | `{ count, cookies, header }` 或 `{ success, ... }`——包含 **HttpOnly** Cookie |
+| `storage` | `type`(`local` / `session`,默认 `local`);`cmd`(`get` / `list` / `set` / `delete` / `remove` / `clear`,默认 `get`);`key`、`value`、`prefix`、`filter`、`frame` | `get` → `{ type, key, exists, value }`;`list` → `{ type, count, items: [{ key, value }] }`;写/删/清 → `{ success, type, ... }` |
 | `emulate` | `device` `{ width, height, deviceScaleFactor, mobile }`;`userAgent`(字符串);`geolocation` `{ latitude, longitude, accuracy }`;`clear`(布尔) | `{ applied }` |
 
-对于 `network`,先 `start`,执行活动,再 `list`(可按子串过滤),并用 `detail` 查看具体请求。
-对于 `emulate` 的地理位置,站点需已被授予地理位置权限,覆盖才会生效。
+对于 `network`,先 `start`,执行活动,再 `list`(摘要含 `durationMs`、`encodedDataLength`、
+`failed`、`errorText`、`hasPostData`)并用 `detail` 查看完整请求/响应头、`requestBody`/
+`postData`、`timing` 及失败字段（失败无响应体时不会崩溃）。使用 `route` / `mock` /
+`abort` / `unroute` / `routes` 可通过 CDP `Fetch` 拦截并篡改请求（支持含中文的 UTF-8
+Mock 响应体；`unroute` 清空规则后自动调用 `Fetch.disable`）。
 
-`cookies` 通过 DevTools 协议读取浏览器真实的 Cookie jar,因此能拿到 **HttpOnly** Cookie——
-即页面 JS(`document.cookie`,也就是 `evaluate`)永远看不到的登录令牌。`cmd:"get"`(默认)返回
-当前活动标签页页面作用域内的 Cookie;`cmd:"all"` 返回整个浏览器配置的 Cookie(可用 `domain` 过滤)。
-每条 Cookie 都带 `httpOnly`、`secure`、`sameSite`、`expires`;返回值还含一个可直接粘贴的 `header`
-字符串,可直接用作请求的 `Cookie:` 头。
+对于 `console`，`"warning"` 会规范化为 `"warn"`，每个目标保留最近 500 条环形缓冲，单条
+消息上限 2000 字符。
+
+`cookies` 通过 DevTools 协议读取和修改浏览器真实的 Cookie jar,因此能拿到 **HttpOnly**
+Cookie。`cmd: "set"` 与 `cmd: "delete"` 在未传 `url` 和 `domain` 时默认使用当前活动
+标签页 URL。**安全守卫：**`cmd: "clear"` 默认仅清理当前活动标签页或指定 `domain`/`urls`
+范围的 Cookie，**仅在显式传入 `all: true` 时才调用 `Network.clearBrowserCookies`**。
+
+对于 `storage`，`cmd: "list"`（或省略 `key` 的 `cmd: "get"`）返回
+`{ type, count, items: [{ key, value }] }`；传入 `frame` 可操作跨域 iframe 内的存储。
+对于 `emulate` 的地理位置,站点需已被授予地理位置权限,覆盖才会生效。
 
 ### 标注(在页面上手工标记)
 
@@ -409,6 +504,29 @@ open-webbridge call annotations --args '{"op":"resolve","ids":["a1"],"note":"已
 open-webbridge call annotations --args '{"op":"clear"}'
 ```
 
+**等待页面就绪、捕获控制台日志并 Mock 接口响应:**
+
+```bash
+open-webbridge call console --session net --args '{"cmd":"start"}'
+open-webbridge call network --session net --args '{"cmd":"mock","urlPattern":"*/api/user*","status":200,"body":{"name":"示例用户"}}'
+open-webbridge call navigate --session net --args '{"url":"https://example.com","newTab":true}'
+open-webbridge call wait_for --session net --args '{"selector":"main","state":"visible","networkIdle":true}'
+open-webbridge call console --session net --args '{"cmd":"list","level":["warn","error"]}'
+open-webbridge call network --session net --args '{"cmd":"unroute"}'
+```
+
+**管理 Cookie、Web Storage 与失败追踪留证:**
+
+```bash
+open-webbridge trace start --session qa
+open-webbridge call cookies --session qa --args '{"cmd":"set","name":"preview","value":"1","path":"/"}'
+open-webbridge call storage --session qa --args '{"type":"local","cmd":"set","key":"theme","value":"dark"}'
+open-webbridge call storage --session qa --args '{"type":"local","cmd":"list"}'
+open-webbridge call screenshot --session qa --args '{"fullPage":true}'
+open-webbridge trace list --session qa --limit 20
+open-webbridge trace stop --session qa
+```
+
 **并行执行两个任务**,使用不同的会话名:
 
 ```bash
@@ -418,7 +536,7 @@ open-webbridge call navigate --session filing   --args '{"url":"https://admin.ex
 
 ## 10. 远程操作
 
-Open WebBridge **原生支持跨主机直连**——在可信局域网内无需任何 SSH 套壳。浏览器与服务始终运行在同一台机器上，若要从另一台机器操控该浏览器，只需在运行 Chrome 的机器上暴露 `/command` 端点：
+Open WebBridge **原生支持跨主机直连**——在可信局域网内无需任何 SSH 套壳。浏览器与服务始终运行在同一台机器上，若要从另一台机器操控该浏览器，只需在运行 Chrome 的机器上暴露 `/command`（与 `/status`）HTTP 端点：
 
 ```bash
 # 在运行 Chrome 的机器上:
@@ -427,33 +545,37 @@ open-webbridge token            # 记下访问令牌
 open-webbridge bind local       # 用完后恢复为仅本机 127.0.0.1
 ```
 
-在调用端机器上，通过 `OWB_DAEMON` 和 `OWB_TOKEN` 环境变量一次性配置（在 AI 智能体或 CI 场景中，推荐通过环境变量 / 密钥管理工具注入，避免令牌以明文进入提示词），之后直接像本地一样执行 `open-webbridge call` 命令即可：
+在调用端机器上，通过 `OWB_DAEMON` 和 `OWB_TOKEN` 环境变量一次性配置（在 AI 智能体或 CI 场景中，推荐通过环境变量 / 密钥管理工具注入，避免令牌以明文进入提示词），之后直接像本地一样执行 `open-webbridge` 命令即可：
 
 ```bash
-export OWB_DAEMON="http://<远程主机>:9234"
-export OWB_TOKEN="<令牌>"
+export OWB_DAEMON="http://<remote-host>:9234"
+export OWB_TOKEN="<token>"
 
-# 健康探活（返回 {"ok":true,...} 即表示远程服务与扩展均已就绪）
-open-webbridge call list_tabs
+# 健康探活（直接请求远程守护进程的 GET /status）
+open-webbridge status
 
 # 像本地一样直接执行浏览器动作：
 open-webbridge call navigate --session work --args '{"url":"https://example.com","newTab":true}'
 open-webbridge call snapshot --session work
+
+# 或在本机启动指向远程守护进程的 stdio MCP 服务：
+open-webbridge mcp --session work --trace
 ```
 
 也可以在单次调用时通过参数覆盖（命令行参数优先级高于环境变量）：
 
 ```bash
+open-webbridge status --daemon http://<remote-host>:9234 --token <token>
 open-webbridge call snapshot --session work \
-  --daemon http://<远程主机>:9234 --token <令牌>
+  --daemon http://<remote-host>:9234 --token <token>
 ```
 
 **远程模式注意事项：**
 
 - **优先级：** `--daemon` > `OWB_DAEMON` > 本地默认地址；`--token` > `OWB_TOKEN`（仅在指定 `--daemon` 或 `OWB_DAEMON` 时生效）> 本地配置令牌。
-- **健康探活：** `open-webbridge status` 当前仅检查**本机**守护进程；配置 `OWB_DAEMON` 后，请使用 `open-webbridge call list_tabs` 检查远程连通性与扩展状态。
-- **文件路径：** `screenshot`、`save_as_pdf` 及标注截图写入的是**运行浏览器的远程主机**上的 `~/.open-webbridge/files/`（`upload` 也读取远程主机上的路径）。
-- **安全性：** 服务与浏览器之间的 `/ws` 控制通道始终仅限本机回环地址，远程调用方无法冒充浏览器接入。远程 `/command` 流量以令牌鉴权但**未加密**——请仅在可信局域网内直连；在不可信网络中请保持 `bind local` 并通过 SSH 隧道转发（`ssh -L 9234:127.0.0.1:9234 <用户>@<远程主机>`，然后 `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<令牌> open-webbridge call …`）。
+- **健康探活：** `open-webbridge status` 已原生支持远程查询（不读取本机 `daemon.pid`）。远程不可达时输出 `{"running":false,"remote":true,"error":"..."}`（exit 0）；遇到 HTTP 401 等非 200 状态码时报错并以非零退出。
+- **文件路径：** `screenshot`、`save_as_pdf` 及 `annotations {"op":"screenshot"}` 会自动携带 `X-OWB-Return-File: 1`，由远程服务内联返回 base64 并写入**调用端本机**的 `~/.open-webbridge/files/`，返回调用端本机路径且不在远端残留文件（`upload` 仍读取浏览器所在远程主机上的路径）。
+- **安全性：** 服务与浏览器之间的 `/ws` 控制通道始终仅限本机回环地址，远程调用方无法冒充浏览器接入。远程 `/command` 流量以令牌鉴权但**未加密**——请仅在可信局域网内直连；在不可信网络中请保持 `bind local` 并通过 SSH 隧道转发（`ssh -L 9234:127.0.0.1:9234 <user>@<remote-host>`，然后 `OWB_DAEMON=http://127.0.0.1:9234 OWB_TOKEN=<token> open-webbridge status`）。
 
 详见 [`open-webbridge-skill/references/operations.md`](open-webbridge-skill/references/operations.md)。
 
@@ -467,7 +589,8 @@ open-webbridge call snapshot --session work \
 ├── config.json             配置(权限 0600)
 ├── daemon.pid              运行中服务的进程号
 ├── logs/daemon.log         活动日志
-└── files/                  保存的截图与 PDF
+├── files/                  保存的截图与 PDF（本地与远程回传均落于此）
+└── traces/                 调用端操作追踪 state.json 与 <session>.jsonl（0700/0600）
 ```
 
 `config.json` 字段:
@@ -478,6 +601,8 @@ open-webbridge call snapshot --session work \
 | `port` | `9234` | TCP 端口。 |
 | `token` | 自动生成 | 每条指令所需的访问令牌。 |
 | `auto_update` | 新安装默认为 `true` | macOS 和 Linux 自动安装新版本。Windows 在日志中提示有可用更新。 |
+| `rate_limits` | 空 | 可选的按域名导航频率限制（由 `open-webbridge ratelimit` 管理）。 |
+| `domain_tab_limits` | 空 | 可选的按域名并发标签页上限（由 `open-webbridge tablimit` 管理）。 |
 
 请在服务停止时编辑该文件,然后 `open-webbridge start`。
 
