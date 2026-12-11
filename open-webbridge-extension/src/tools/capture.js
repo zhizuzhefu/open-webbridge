@@ -10,6 +10,7 @@ export async function screenshot(args, session) {
   const tabId = getActiveTab(session);
   await cdp.ensureDomain(tabId, "Page");
   const format = args.format === "jpeg" || args.format === "jpg" ? "jpeg" : "png";
+  const fullPage = !!args.fullPage;
   const params = { format, captureBeyondViewport: false };
   if (format === "jpeg" && args.quality != null) {
     params.quality = Math.max(0, Math.min(100, Number(args.quality)));
@@ -26,10 +27,20 @@ export async function screenshot(args, session) {
     const ys = [q[1], q[3], q[5], q[7]];
     const x = Math.min(...xs);
     const y = Math.min(...ys);
+    params.captureBeyondViewport = true;
     params.clip = { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y, scale: 1 };
+  } else if (fullPage) {
+    const metrics = await cdp.send(tabId, "Page.getLayoutMetrics");
+    const size = (metrics && (metrics.cssContentSize || metrics.contentSize)) || {};
+    const width = Number(size.width) || 0;
+    const height = Number(size.height) || 0;
+    params.captureBeyondViewport = true;
+    if (width > 0 && height > 0) {
+      params.clip = { x: 0, y: 0, width: Math.ceil(width), height: Math.ceil(height), scale: 1 };
+    }
   }
   const res = await cdp.send(tabId, "Page.captureScreenshot", params);
-  return { format, dataLength: res.data.length, data: res.data };
+  return { format, dataLength: res.data.length, data: res.data, fullPage };
 }
 
 const PAPER = {

@@ -170,5 +170,80 @@ export async function close_session(args, session) {
   return { success: true, closed };
 }
 
+// waitForNavigationComplete waits for tab navigation or bfcache restore to finish.
+export async function waitForNavigationComplete(tabId, beforeUrl, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs;
+  const settleDeadline = Math.min(deadline, Date.now() + 200);
+  let sawLoading = false;
+  let updatedComplete = false;
+
+  const canListen =
+    typeof chrome !== "undefined" &&
+    chrome.tabs?.onUpdated?.addListener &&
+    chrome.tabs?.onUpdated?.removeListener;
+  const onUpdated = (id, changeInfo) => {
+    if (id !== tabId || !changeInfo) return;
+    if (changeInfo.status === "loading") sawLoading = true;
+    if (changeInfo.status === "complete") updatedComplete = true;
+  };
+  if (canListen) chrome.tabs.onUpdated.addListener(onUpdated);
+
+  try {
+    while (true) {
+      const t = await chrome.tabs.get(tabId);
+      if (t.status === "loading") sawLoading = true;
+      if (updatedComplete && t.status === "complete") return t;
+      if (t.status === "complete") {
+        if (sawLoading) return t;
+        if (beforeUrl && t.url && t.url !== beforeUrl) return t;
+        if (Date.now() >= settleDeadline) return t;
+      }
+      if (Date.now() >= deadline) return t;
+      await sleep(50);
+    }
+  } finally {
+    if (canListen) chrome.tabs.onUpdated.removeListener(onUpdated);
+  }
+}
+
+async function navigateHistory(args, session, direction) {
+  const tabId = getActiveTab(session);
+  const beforeTab = await chrome.tabs.get(tabId);
+  await cdp.ensureDomain(tabId, "Page");
+  const history = await cdp.send(tabId, "Page.getNavigationHistory");
+  const entries = history && Array.isArray(history.entries) ? history.entries : [];
+  if (direction === "back") {
+    if (entries.length === 0 || history.currentIndex <= 0) {
+      throw new Error("cannot go back: no previous history entry");
+    }
+    await chrome.tabs.goBack(tabId);
+  } else {
+    if (entries.length === 0 || history.currentIndex >= entries.length - 1) {
+      throw new Error("cannot go forward: no forward history entry");
+    }
+    await chrome.tabs.goForward(tabId);
+  }
+  const timeoutMs = args?.timeoutMs != null ? Math.max(0, Number(args.timeoutMs)) : 30000;
+  const t = await waitForNavigationComplete(tabId, beforeTab.url || "", timeoutMs);
+  return { success: true, url: t.url, tabId, title: t.title };
+}
+
+export async function go_back(args, session) {
+  return navigateHistory(args, session, "back");
+}
+
+export async function go_forward(args, session) {
+  return navigateHistory(args, session, "forward");
+}
+
+export async function reload(args, session) {
+  const tabId = getActiveTab(session);
+  const beforeTab = await chrome.tabs.get(tabId);
+  await chrome.tabs.reload(tabId, { bypassCache: !!args?.ignoreCache });
+  const timeoutMs = args?.timeoutMs != null ? Math.max(0, Number(args.timeoutMs)) : 30000;
+  const t = await waitForNavigationComplete(tabId, beforeTab.url || "", timeoutMs);
+  return { success: true, url: t.url, tabId, title: t.title };
+}
+
 // Re-export so background.js can reach detach via the same module if needed.
 export { cdp };
