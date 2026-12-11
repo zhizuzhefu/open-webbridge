@@ -6,12 +6,17 @@
 //	open-webbridge start            launch the background daemon
 //	open-webbridge stop             stop it
 //	open-webbridge restart          stop then start
-//	open-webbridge status           print JSON status
+//	open-webbridge status [--daemon URL] [--token TOKEN]
+//	                                print JSON status (local or remote)
 //	open-webbridge url              print the WebSocket URL for the extension
 //	open-webbridge token            print the auth token
 //	open-webbridge logs [-n N] [-f] tail the daemon log
-//	open-webbridge call <action> [--session S] [--args '<json>'] [json]
+//	open-webbridge call <action> [--session S] [--args '<json>'] [--trace] [json]
 //	                                invoke a browser tool and print the result
+//	open-webbridge trace start|stop|status|list|clear [--session S] [--limit N]
+//	                                manage client-side trace logs
+//	open-webbridge mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]
+//	                                run stdio MCP JSON-RPC 2.0 server
 //	open-webbridge version          print the version
 //
 // There is intentionally no telemetry, analytics SDK, or remote endpoint
@@ -34,10 +39,13 @@ import (
 
 	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/config"
 	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/hub"
+	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/mcp"
 	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/process"
 	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/server"
 	"github.com/zhizuzhefu/open-webbridge/open-webbridge-daemon/internal/updater"
 )
+
+var _ mcp.Caller = (*process.MCPClient)(nil)
 
 func main() {
 	if len(os.Args) < 2 {
@@ -65,7 +73,7 @@ func main() {
 	case "bind":
 		runBind(cfg, rest)
 	case "status":
-		must(process.PrintStatus(cfg))
+		runStatus(cfg, rest)
 	case "url":
 		fmt.Println(cfg.WSURL())
 	case "token":
@@ -74,6 +82,10 @@ func main() {
 		runLogs(rest)
 	case "call":
 		runCall(cfg, rest)
+	case "trace":
+		runTrace(rest)
+	case "mcp":
+		runMCP(cfg, rest)
 	case "ratelimit", "rl":
 		runRateLimit(cfg, rest)
 	case "tablimit", "tl":
@@ -441,20 +453,31 @@ func runLogs(args []string) {
 	must(process.Logs(*n, *follow))
 }
 
+func runStatus(cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("status", flag.ExitOnError)
+	daemon := fs.String("daemon", "", "query a REMOTE daemon, e.g. http://<remote-host>:9234 (default: local). Env: OWB_DAEMON")
+	token := fs.String("token", "", "token for the remote daemon (default: local config / env OWB_TOKEN)")
+	_ = fs.Parse(args)
+
+	target := process.ResolveTarget(cfg, *daemon, *token)
+	must(process.PrintStatusTarget(target))
+}
+
 func runCall(cfg *config.Config, args []string) {
 	// The action is the first argument; flags follow it. Go's flag package
 	// stops at the first non-flag token, so we peel off the action first and
 	// parse the remainder — this lets `call navigate --args '{...}'` work.
 	if len(args) < 1 {
-		fatal(fmt.Errorf("usage: open-webbridge call <action> [--session S] [--args '<json>'] [json]"))
+		fatal(fmt.Errorf("usage: open-webbridge call <action> [--session S] [--args '<json>'] [--trace] [json]"))
 	}
 	action := args[0]
 
 	fs := flag.NewFlagSet("call", flag.ExitOnError)
 	session := fs.String("session", "", "browser session name (maps to a tab group)")
 	argsFlag := fs.String("args", "", "tool arguments as a JSON object")
-	daemon := fs.String("daemon", "", "drive a REMOTE daemon, e.g. http://10.0.0.5:9234 (default: local). Env: OWB_DAEMON")
+	daemon := fs.String("daemon", "", "drive a REMOTE daemon, e.g. http://<remote-host>:9234 (default: local). Env: OWB_DAEMON")
 	token := fs.String("token", "", "token for the remote daemon (default: local config / env OWB_TOKEN)")
+	traceFlag := fs.Bool("trace", false, "record trace log and capture failure screenshot (Env: OWB_TRACE=1|true)")
 	_ = fs.Parse(args[1:])
 
 	raw := *argsFlag
@@ -469,24 +492,61 @@ func runCall(cfg *config.Config, args []string) {
 		args2 = json.RawMessage(raw)
 	}
 
-	// Remote target resolution: flags win, then env, then local defaults.
-	target := process.Target{BaseURL: cfg.LocalBaseURL(), Token: cfg.Token}
-	if v := *daemon; v != "" {
-		target.BaseURL = v
-	} else if v := os.Getenv("OWB_DAEMON"); v != "" {
-		target.BaseURL = v
+	target := process.ResolveTarget(cfg, *daemon, *token)
+	resp, screenshotPath, err := process.CallWithTrace(context.Background(), target, action, *session, args2, *traceFlag)
+	if err != nil {
+		if screenshotPath != "" {
+			fmt.Fprintf(os.Stderr, "[trace] failure screenshot: %s\n", screenshotPath)
+		}
+		fatal(err)
 	}
-	if v := *token; v != "" {
-		target.Token = v
-	} else if v := os.Getenv("OWB_TOKEN"); v != "" && (*daemon != "" || os.Getenv("OWB_DAEMON") != "") {
-		target.Token = v
+	out, err := json.Marshal(resp)
+	if err != nil {
+		fatal(err)
 	}
-
-	err := process.Call(target, action, *session, args2)
-	if process.IsSilent(err) {
+	fmt.Println(string(out))
+	if screenshotPath != "" {
+		fmt.Fprintf(os.Stderr, "[trace] failure screenshot: %s\n", screenshotPath)
+	}
+	if !resp.OK {
 		os.Exit(1)
 	}
+}
+
+func runTrace(args []string) {
+	sub := ""
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		sub = args[0]
+		rest = args[1:]
+	}
+	fs := flag.NewFlagSet("trace", flag.ExitOnError)
+	session := fs.String("session", "", "target session name (omit for global where supported)")
+	limit := fs.Int("limit", 0, "maximum trace entries to return for list")
+	_ = fs.Parse(rest)
+	if sub == "" && fs.NArg() > 0 {
+		sub = fs.Arg(0)
+	}
+	if sub == "" {
+		sub = "status"
+	}
+
+	out, err := process.ExecuteTrace(sub, *session, *limit)
 	must(err)
+	fmt.Println(string(out))
+}
+
+func runMCP(cfg *config.Config, args []string) {
+	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
+	daemon := fs.String("daemon", "", "drive a REMOTE daemon, e.g. http://<remote-host>:9234 (default: local). Env: OWB_DAEMON")
+	token := fs.String("token", "", "token for the remote daemon (default: local config / env OWB_TOKEN)")
+	session := fs.String("session", "", "default browser session name")
+	traceFlag := fs.Bool("trace", false, "enable trace logging and failure screenshots (Env: OWB_TRACE=1|true)")
+	_ = fs.Parse(args)
+
+	target := process.ResolveTarget(cfg, *daemon, *token)
+	client := process.NewMCPClient(target, *traceFlag)
+	must(mcp.Serve(os.Stdin, os.Stdout, client, *session))
 }
 
 func usage() {
@@ -501,15 +561,21 @@ Commands:
                         expose /command remotely or revert, e.g.
                         open-webbridge bind remote          # 0.0.0.0; /command reachable, /ws stays loopback
                         open-webbridge bind local           # 127.0.0.1 (default, safest)
-  status                print JSON status
+  status [--daemon URL] [--token TOKEN]
+                        print JSON status (local or remote; Env: OWB_DAEMON, OWB_TOKEN)
   url                   print the WebSocket URL to paste into the extension
   token                 print the auth token
   logs [-n N] [-f]      tail the daemon log
   update [--check] [--force]
                         self-update from the latest GitHub release
-  call <action> [--session S] [--args '<json>'] [json]
+  call <action> [--session S] [--args '<json>'] [--daemon URL] [--token TOKEN] [--trace] [json]
                         invoke a browser tool, e.g.
                         open-webbridge call navigate --session work '{"url":"https://example.com","newTab":true}'
+                        open-webbridge call trace --session work '{"cmd":"list"}'
+  trace start|stop|status|list|clear [--session S] [--limit N]
+                        manage client-side operation trace logs and failure screenshots
+  mcp [--daemon URL] [--token TOKEN] [--session S] [--trace]
+                        run stdio JSON-RPC 2.0 MCP server (logs on stderr only)
   ratelimit list
   ratelimit set <domain> --per <seconds> [--max N]
   ratelimit clear <domain> | --all
