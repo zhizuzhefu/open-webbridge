@@ -61,6 +61,9 @@ func MaybePersist(action string, data json.RawMessage) json.RawMessage {
 	}
 	path := outputPath(name, ext)
 
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return data
+	}
 	if err := os.WriteFile(path, blob, 0o644); err != nil {
 		return data // best effort; fall back to returning base64
 	}

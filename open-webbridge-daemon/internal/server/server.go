@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -121,20 +122,24 @@ func cloneDomainTabLimits(in []config.DomainTabLimit) []config.DomainTabLimit {
 	return out
 }
 
-// Run binds to 127.0.0.1:port and serves until the context is cancelled.
-func (s *Server) Run(ctx context.Context) error {
+// Handler returns the HTTP handler wiring /healthz, /status, /command, and /ws.
+func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", s.handleHealthz)
 	mux.HandleFunc("/status", s.handleStatus)
 	mux.HandleFunc("/command", s.handleCommand)
 	mux.HandleFunc("/ws", s.handleWS)
+	return mux
+}
 
+// Run binds to 127.0.0.1:port and serves until the context is cancelled.
+func (s *Server) Run(ctx context.Context) error {
 	addr := s.cfg.BindAddr()
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
-	srv := &http.Server{Handler: mux}
+	srv := &http.Server{Handler: s.Handler()}
 
 	if s.cfg.IsRemote() {
 		log.Printf("[server] WARNING: /command and /status are reachable from other machines on %s.", addr)
@@ -257,8 +262,11 @@ func (s *Server) handleCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rateReservation.Commit()
-	// Persist large blobs (screenshot/pdf) to disk and swap in a path.
-	data = files.MaybePersist(req.Action, data)
+	// Persist large blobs (screenshot/pdf) to disk unless the caller requested
+	// inline base64 return for cross-host transfer via X-OWB-Return-File.
+	if !wantsInlineFile(r) {
+		data = files.MaybePersist(req.Action, data)
+	}
 	writeJSON(w, http.StatusOK, protocol.CommandResponse{OK: true, Data: data})
 }
 
@@ -317,6 +325,11 @@ func navURL(args json.RawMessage) string {
 	}
 	_ = json.Unmarshal(args, &a)
 	return a.URL
+}
+
+func wantsInlineFile(r *http.Request) bool {
+	v := strings.TrimSpace(r.Header.Get("X-OWB-Return-File"))
+	return v == "1" || strings.EqualFold(v, "true")
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
